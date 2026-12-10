@@ -50,7 +50,8 @@ import java.util.stream.Collectors;
 public class DistributionService {
 
     private static final Long VAULT_ID = 1L;
-    private static final long ABSENCE_PENALTY_DIAMONDS = 1_000L;
+    private static final long DEFAULT_ABSENCE_PENALTY_DIAMONDS = 1_000L;
+    private static final long FINAL_ABSENCE_PENALTY_DIAMONDS = 2_000L;
     private static final List<String> CLAN_ORDER = List.of("귀신", "귀신Z", "감각");
 
     private final ParticipationService participationService;
@@ -417,7 +418,11 @@ public class DistributionService {
         penaltyEvents.values().forEach(event -> aggregates.forEach((memberId, aggregate) -> {
             String attendanceKey = memberId + ":" + event.getActivityType().getActivityTypeId() + ":" + event.getBossDate();
             if (!attended.contains(attendanceKey)) {
-                aggregate.addNonParticipationPenalty(automaticPenaltyActivityName(event), event.getBossDate());
+                aggregate.addNonParticipationPenalty(
+                        automaticPenaltyActivityName(event),
+                        event.getBossDate(),
+                        automaticPenaltyDiamonds(event)
+                );
             }
         }));
     }
@@ -425,25 +430,50 @@ public class DistributionService {
     private boolean isAutomaticPenaltyActivity(BossParticipationRecord record) {
         String typeName = compact(record.getActivityType() == null ? null : record.getActivityType().getTypeName());
         String bossName = compact(record.getBossName());
-        return isFinalMatch(typeName) || isFinalMatch(bossName)
-                || isClanGuardMatch(typeName) || isClanGuardMatch(bossName);
+        return isAutomaticPenaltyActivityName(typeName) || isAutomaticPenaltyActivityName(bossName);
     }
 
     private String automaticPenaltyActivityName(BossParticipationRecord record) {
         String typeName = compact(record.getActivityType() == null ? null : record.getActivityType().getTypeName());
         String bossName = compact(record.getBossName());
-        return isFinalMatch(typeName) || isFinalMatch(bossName) ? "\uACB0\uC2B9\uC804" : "\uD074\uB79C\uC218\uD638";
+        return isFinalMatch(typeName) || isFinalMatch(bossName) ? "쟁탈결승전"
+                : isClanMissionMatch(typeName) || isClanMissionMatch(bossName) ? "클랜임무"
+                : isClanOccupationMatch(typeName) || isClanOccupationMatch(bossName) ? "클랜점령전"
+                : "클랜수호";
     }
 
-    private boolean isFinalMatch(String value) {
-        return value.contains("\uACB0\uC2B9\uC804");
+    private long automaticPenaltyDiamonds(BossParticipationRecord record) {
+        String typeName = compact(record.getActivityType() == null ? null : record.getActivityType().getTypeName());
+        String bossName = compact(record.getBossName());
+        return Math.max(absencePenaltyDiamonds(typeName), absencePenaltyDiamonds(bossName));
     }
 
-    private boolean isClanGuardMatch(String value) {
-        return value.contains("\uD074\uB79C\uC218\uD638") || value.equals("\uC218\uD638");
+    static boolean isAutomaticPenaltyActivityName(String value) {
+        String name = compact(value);
+        return isFinalMatch(name) || isClanMissionMatch(name) || isClanGuardMatch(name) || isClanOccupationMatch(name);
     }
 
-    private String compact(String value) {
+    private static boolean isFinalMatch(String value) {
+        return value.contains("결승전");
+    }
+
+    private static boolean isClanMissionMatch(String value) {
+        return value.contains("클랜임무");
+    }
+
+    private static boolean isClanGuardMatch(String value) {
+        return value.contains("클랜수호") || value.equals("수호");
+    }
+
+    private static boolean isClanOccupationMatch(String value) {
+        return value.contains("클랜점령전") || value.equals("점령전");
+    }
+
+    static long absencePenaltyDiamonds(String activityName) {
+        return isFinalMatch(compact(activityName)) ? FINAL_ABSENCE_PENALTY_DIAMONDS : DEFAULT_ABSENCE_PENALTY_DIAMONDS;
+    }
+
+    private static String compact(String value) {
         return value == null ? "" : value.replaceAll("\\s+", "");
     }
 
@@ -956,12 +986,12 @@ public class DistributionService {
             return finalParticipationScore;
         }
 
-        private void addNonParticipationPenalty(String activityName, LocalDate missedDate) {
-            this.nonParticipationPenaltyDiamonds += ABSENCE_PENALTY_DIAMONDS;
+        private void addNonParticipationPenalty(String activityName, LocalDate missedDate, long amountDiamonds) {
+            this.nonParticipationPenaltyDiamonds += amountDiamonds;
             this.nonParticipationPenaltyDetails.add(DistributionPenaltyDetailDto.builder()
                     .activityName(activityName)
                     .missedDate(missedDate)
-                    .amountDiamonds(ABSENCE_PENALTY_DIAMONDS)
+                    .amountDiamonds(amountDiamonds)
                     .build());
         }
 

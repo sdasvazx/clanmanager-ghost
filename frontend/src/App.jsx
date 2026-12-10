@@ -6226,21 +6226,27 @@ function DistributionAdminPage({ member }) {
 }
 
 function PowerScoreModal({ onClose }) {
-  const rows = [
-    ['0만 ~ 110만', '1점/만', '110점', '100만→110만: 10만 증가 = 10점'],
-    ['110만 ~ 120만', '1점/만', '10점', '110만→120만: 10만 증가 = 10점'],
-    ['120만 ~ 125만', '2점/만', '10점', '120만→125만: 5만 증가 = 10점'],
-    ['125만 ~ 130만', '3점/만', '15점', '125만→130만: 5만 증가 = 15점'],
-    ['130만 ~ 135만', '3점/만', '15점', '엑셀 공백 구간을 앞 구간과 동일 적용'],
-    ['135만 ~ 140만', '4점/만', '20점', '135만→140만: 5만 증가 = 20점'],
-    ['140만 ~ 145만', '5점/만', '25점', '140만→145만: 5만 증가 = 25점'],
-    ['145만 ~ 150만', '6점/만', '30점', '145만→150만: 5만 증가 = 30점'],
-    ['150만 ~ 155만', '7점/만', '35점', '150만→155만: 5만 증가 = 35점'],
-    ['155만 ~ 160만', '8점/만', '40점', '155만→160만: 5만 증가 = 40점'],
-    ['160만 ~ 165만', '9점/만', '45점', '160만→165만: 5만 증가 = 45점'],
-    ['165만 ~ 170만', '10점/만', '50점', '165만→170만: 5만 증가 = 50점'],
-    ['170만 이상', '12점/만', '무제한', '170만→175만: 5만 증가 = 60점'],
-  ];
+  const pointPerMan = (power) => {
+    if (power < 120) return 1;
+    if (power < 125) return 2;
+    if (power < 135) return 3;
+    if (power < 140) return 4;
+    if (power < 145) return 5;
+    if (power < 150) return 6;
+    if (power < 155) return 7;
+    if (power < 160) return 8;
+    if (power < 165) return 9;
+    if (power < 170) return 10;
+    return 12;
+  };
+  let cumulativeScore = 0;
+  const rows = Array.from({ length: 60 }, (_, index) => {
+    const start = index * 5;
+    const end = start + 5;
+    const points = pointPerMan(start) * 5;
+    cumulativeScore += points;
+    return [`${start}만 ~ ${end}만`, `${pointPerMan(start)}점/만`, `${points}점`, `${cumulativeScore}점`];
+  });
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
@@ -6251,14 +6257,14 @@ function PowerScoreModal({ onClose }) {
         <h2>투력점수 산출근거</h2>
         <p className="info-box">투력점수 = 이전투력 기준 누적점수 + 성장 추가점수</p>
         <h3>1. 기준 누적점수 계산</h3>
-        <p>직전 기록의 투력을 아래 구간표로 환산합니다. 단위는 만 기준입니다.</p>
+        <p>직전 기록의 투력을 300만까지 5만 단위로 환산합니다. 기존 구간별 점수는 그대로 유지합니다.</p>
         <table className="power-score-table">
           <thead>
             <tr>
               <th>투력 구간</th>
               <th>만당 점수</th>
               <th>구간 최대점수</th>
-              <th>예시</th>
+              <th>누적점수</th>
             </tr>
           </thead>
           <tbody>
@@ -6760,7 +6766,9 @@ function CombatPowerPage({ member }) {
 }
 
 function InventoryPage({ member }) {
+  const pageSize = 20;
   const [rows, setRows] = useState([]);
+  const [page, setPage] = useState(1);
   const [form, setForm] = useState({
     itemName: '',
     quantity: 1,
@@ -6777,6 +6785,11 @@ function InventoryPage({ member }) {
   useEffect(() => {
     load();
   }, []);
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const visibleRows = rows.slice((page - 1) * pageSize, page * pageSize);
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
   const add = async (event) => {
     event.preventDefault();
     await request('/management/inventory', {
@@ -6788,6 +6801,7 @@ function InventoryPage({ member }) {
       }),
     });
     setForm({ itemName: '', quantity: 1, location: '클랜창고', memo: '' });
+    setPage(1);
     await load();
   };
   const updateRow = (id, patch) => setRows((current) => current.map((row) => (row.inventoryItemId === id ? { ...row, ...patch } : row)));
@@ -6822,7 +6836,7 @@ function InventoryPage({ member }) {
         </form>
       </section>}
       <section className="white-card"><div className="table-wrap"><table className="data-table"><thead><tr><th>아이템</th><th>수량</th><th>위치</th><th>메모(구매/습득자)</th><th>신청 체크</th>{canManage && <th>관리</th>}</tr></thead><tbody>
-        {rows.map((row) => {
+        {visibleRows.map((row) => {
           const editing = editingId === row.inventoryItemId;
           const requesters = Array.isArray(row.requesters) ? row.requesters : [];
           const mine = requesters.some((requester) => requester.memberId === member.memberId);
@@ -6835,7 +6849,19 @@ function InventoryPage({ member }) {
             {canManage && <td>{editing ? <><button className="primary-button no-margin" onClick={() => saveRow(row)}>저장</button><button className="outline-button no-margin" onClick={() => { setEditingId(null); load(); }}>취소</button></> : <><button className="outline-button no-margin" onClick={() => setEditingId(row.inventoryItemId)}>수정</button><button className="role-button danger" onClick={async () => { if (!window.confirm(`${row.itemName} 재고를 삭제할까요?`)) return; await request(`/management/inventory/${row.inventoryItemId}?adminMemberId=${member.memberId}`, { method: 'DELETE' }); await load(); }}>삭제</button></>}</td>}
           </tr>;
         })}
-      </tbody></table></div>{!rows.length && <div className="empty-state">등록된 재고가 없습니다.</div>}</section>
+      </tbody></table></div>
+        {!rows.length && <div className="empty-state">등록된 재고가 없습니다.</div>}
+        {rows.length > pageSize && <div className="history-pagination">
+          <span>{(page - 1) * pageSize + 1}-{Math.min(page * pageSize, rows.length)} / {rows.length}건</span>
+          <div>
+            <button type="button" disabled={page === 1} onClick={() => setPage((value) => value - 1)}>이전</button>
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map((number) => (
+              <button type="button" key={number} className={number === page ? 'active' : ''} onClick={() => setPage(number)}>{number}</button>
+            ))}
+            <button type="button" disabled={page === totalPages} onClick={() => setPage((value) => value + 1)}>다음</button>
+          </div>
+        </div>}
+      </section>
     </>
   );
 }
