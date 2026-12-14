@@ -112,6 +112,7 @@ public class ActivitySettingService {
             activityType.setAbsencePenaltyScore(absencePenaltyScore);
             activityType.setDisplayOrder(row.getDisplayOrder() == null ? order : row.getDisplayOrder());
             activityType.setCutTime(row.getCutTime() == null ? defaultCutTime(activityName) : row.getCutTime());
+            activityType.setApplicableClans(joinApplicableClans(row.getApplicableClans()));
             activityType.setActive(true);
             savedIds.add(activityTypeRepository.save(activityType).getActivityTypeId());
             order++;
@@ -205,6 +206,18 @@ public class ActivitySettingService {
 
     private int number(Integer value, int defaultValue) {
         return value == null ? defaultValue : value;
+    }
+
+    private String joinApplicableClans(List<String> clans) {
+        if (clans == null) {
+            return null;
+        }
+        String joined = clans.stream()
+                .map(this::clean)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .collect(java.util.stream.Collectors.joining("\n"));
+        return joined.isBlank() ? null : joined;
     }
 
     public record DefaultActivity(String name, int participationScore, boolean penaltyEnabled, int absencePenaltyScore, LocalTime cutTime) {

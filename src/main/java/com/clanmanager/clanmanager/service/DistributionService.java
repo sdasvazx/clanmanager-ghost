@@ -90,7 +90,7 @@ public class DistributionService {
             long powerDiamonds = settings.mode().equals("TOTAL")
                     ? settings.totalPowerDiamonds()
                     : settings.powerDiamonds().getOrDefault(clanName, 0L);
-            DistributionGroupResult groupResult = allocateGroup(clanName, rows, participationDiamonds, powerDiamonds);
+            DistributionGroupResult groupResult = allocateGroup(clanName, rows, participationDiamonds, powerDiamonds, settings.excludedMemberIds());
             summaries.add(groupResult.summary());
             finalResults.addAll(groupResult.results());
         });
@@ -207,36 +207,21 @@ public class DistributionService {
         DistributionSnapshot snapshot = snapshotRepository.findById(snapshotId)
                 .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 분배 히스토리입니다."));
         try {
-            DistributionResponseDto response = objectMapper.readValue(snapshot.getResponseJson(), DistributionResponseDto.class);
-            response.getResults().stream()
+            DistributionResponseDto previousResponse = objectMapper.readValue(snapshot.getResponseJson(), DistributionResponseDto.class);
+            previousResponse.getResults().stream()
                     .filter(row -> row.getMemberId().equals(memberId))
                     .findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("분배 결과에서 회원을 찾을 수 없습니다."))
-                    .setDistributed(distributed);
-            DistributionResponseDto.ResultItemDto targetRow = response.getResults().stream()
-                    .filter(row -> row.getMemberId().equals(memberId))
-                    .findFirst()
-                    .orElseThrow();
-            targetRow.setFinalAmount(distributed
-                    ? 0L
-                    : Math.max(0L, safeAmount(targetRow.getParticipationAmount())
-                            + safeAmount(targetRow.getPowerAmount())
-                            - safeAmount(targetRow.getNonParticipationPenaltyDiamonds())));
-            long allocated = response.getResults().stream()
-                    .mapToLong(row -> safeAmount(row.getFinalAmount()))
-                    .sum();
-            response.setAllocatedDiamonds(allocated);
-            response.setRemainingDiamonds(Math.max(0L, safeAmount(response.getTotalDiamonds()) - allocated));
-            if (response.getClanSummaries() != null) {
-                response.getClanSummaries().forEach(summary -> {
-                    long clanAllocated = response.getResults().stream()
-                            .filter(row -> Objects.equals(row.getClanName(), summary.getClanName()))
-                            .mapToLong(row -> safeAmount(row.getFinalAmount()))
-                            .sum();
-                    summary.setAllocatedDiamonds(clanAllocated);
-                    summary.setRemainingDiamonds(Math.max(0L, safeAmount(summary.getTotalDiamonds()) - clanAllocated));
-                });
-            }
+                    .orElseThrow(() -> new IllegalArgumentException("분배 결과에서 회원을 찾을 수 없습니다."));
+            DistributionRequestDto request = objectMapper.readValue(snapshot.getRequestJson(), DistributionRequestDto.class);
+            Set<Long> excludedMemberIds = request.getExcludedMemberIds() == null
+                    ? new HashSet<>()
+                    : new HashSet<>(request.getExcludedMemberIds());
+            if (distributed) excludedMemberIds.add(memberId);
+            else excludedMemberIds.remove(memberId);
+            request.setExcludedMemberIds(new ArrayList<>(excludedMemberIds));
+            DistributionResponseDto response = calculate(request);
+            long allocated = safeAmount(response.getAllocatedDiamonds());
+            snapshot.setRequestJson(writeJson(request));
             snapshot.setResponseJson(writeJson(response));
             snapshot.setAllocatedDiamonds(allocated);
             snapshot.setRemainingDiamonds(response.getRemainingDiamonds());
@@ -317,10 +302,6 @@ public class DistributionService {
                     : periodParticipation.getTotalActivityCount();
 
             integratedTotalActivityCount += periodTotalActivityCount;
-            for (ParticipationAggregate aggregate : aggregates.values()) {
-                aggregate.addTotalActivityCount(periodTotalActivityCount);
-            }
-
             if (periodParticipation.getRows() != null) {
                 periodParticipation.getRows().forEach(row -> {
                     ParticipationAggregate aggregate = aggregates.get(row.getMemberId());
@@ -416,6 +397,7 @@ public class DistributionService {
         }
 
         penaltyEvents.values().forEach(event -> aggregates.forEach((memberId, aggregate) -> {
+            if (!event.getActivityType().appliesToClan(aggregate.member.getGuildName())) return;
             String attendanceKey = memberId + ":" + event.getActivityType().getActivityTypeId() + ":" + event.getBossDate();
             if (!attended.contains(attendanceKey)) {
                 aggregate.addNonParticipationPenalty(
@@ -555,13 +537,14 @@ public class DistributionService {
             String clanName,
             List<DistributionResponseDto.ResultItemDto> rows,
             long participationPool,
-            long powerPool
+            long powerPool,
+            Set<Long> excludedMemberIds
     ) {
         List<DistributionResponseDto.ResultItemDto> participationEligible = rows.stream()
-                .filter(row -> Boolean.TRUE.equals(row.getParticipationEligible()))
+                .filter(row -> isDistributionEligible(row, excludedMemberIds, false))
                 .toList();
         List<DistributionResponseDto.ResultItemDto> powerEligible = rows.stream()
-                .filter(row -> Boolean.TRUE.equals(row.getPowerEligible()))
+                .filter(row -> isDistributionEligible(row, excludedMemberIds, true))
                 .toList();
         BigDecimal totalParticipationScore = participationEligible.stream()
                 .map(row -> decimal(row.getFinalParticipationScore()))
@@ -572,13 +555,14 @@ public class DistributionService {
 
         List<DistributionResponseDto.ResultItemDto> allocatedRows = rows.stream()
                 .map(row -> {
-                    long participationAmount = Boolean.TRUE.equals(row.getParticipationEligible())
+                    boolean excluded = excludedMemberIds.contains(row.getMemberId());
+                    long participationAmount = isDistributionEligible(row, excludedMemberIds, false)
                             ? allocateByScore(row.getFinalParticipationScore(), participationPool, totalParticipationScore)
                             : 0L;
-                    long powerAmount = Boolean.TRUE.equals(row.getPowerEligible())
+                    long powerAmount = isDistributionEligible(row, excludedMemberIds, true)
                             ? allocateByScore(row.getPowerScore(), powerPool, totalPowerScore)
                             : 0L;
-                    return copyWithAmounts(row, participationAmount, powerAmount);
+                    return copyWithAmounts(row, participationAmount, powerAmount, excluded);
                 })
                 .toList();
         long allocated = allocatedRows.stream().mapToLong(DistributionResponseDto.ResultItemDto::getFinalAmount).sum();
@@ -605,7 +589,8 @@ public class DistributionService {
     private DistributionResponseDto.ResultItemDto copyWithAmounts(
             DistributionResponseDto.ResultItemDto row,
             long participationAmount,
-            long powerAmount
+            long powerAmount,
+            boolean excluded
     ) {
         return DistributionResponseDto.ResultItemDto.builder()
                 .memberId(row.getMemberId())
@@ -632,8 +617,17 @@ public class DistributionService {
                 .nonParticipationPenaltyDiamonds(row.getNonParticipationPenaltyDiamonds())
                 .nonParticipationPenaltyDetails(row.getNonParticipationPenaltyDetails())
                 .finalAmount(Math.max(0L, participationAmount + powerAmount - safeAmount(row.getNonParticipationPenaltyDiamonds())))
-                .distributed(Boolean.TRUE.equals(row.getDistributed()))
+                .distributed(excluded)
                 .build();
+    }
+
+    static boolean isDistributionEligible(
+            DistributionResponseDto.ResultItemDto row,
+            Set<Long> excludedMemberIds,
+            boolean power
+    ) {
+        if (row == null || excludedMemberIds.contains(row.getMemberId())) return false;
+        return power ? Boolean.TRUE.equals(row.getPowerEligible()) : Boolean.TRUE.equals(row.getParticipationEligible());
     }
 
     private DistributionSettings normalize(DistributionRequestDto request) {
@@ -674,7 +668,10 @@ public class DistributionService {
                 powerDiamonds,
                 totalParticipationDiamonds,
                 totalPowerDiamonds,
-                periodIds
+                periodIds,
+                request.getExcludedMemberIds() == null
+                        ? Set.of()
+                        : request.getExcludedMemberIds().stream().filter(Objects::nonNull).collect(Collectors.toSet())
         );
     }
 
@@ -934,7 +931,8 @@ public class DistributionService {
             Map<String, Long> powerDiamonds,
             long totalParticipationDiamonds,
             long totalPowerDiamonds,
-            List<Long> periodIds
+            List<Long> periodIds,
+            Set<Long> excludedMemberIds
     ) {
     }
 
@@ -966,6 +964,7 @@ public class DistributionService {
         }
 
         private void add(ParticipationResponseDto.ParticipationMemberDto row) {
+            this.totalActivityCount += row.getTotalActivityCount() == null ? 0 : Math.max(0, row.getTotalActivityCount());
             this.attendanceCount += row.getAttendanceCount() == null ? 0L : row.getAttendanceCount();
             this.baseParticipationScore += row.getBaseParticipationScore() == null ? 0 : row.getBaseParticipationScore();
             this.absencePenaltyScore += row.getAbsencePenaltyScore() == null ? 0 : row.getAbsencePenaltyScore();

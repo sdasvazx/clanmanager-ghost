@@ -60,10 +60,6 @@ public class ParticipationService {
                         BossParticipationRecordRepository.ActivityOccurrenceCountProjection::getActivityTypeId,
                         BossParticipationRecordRepository.ActivityOccurrenceCountProjection::getTotalCount
                 ));
-        int totalActivityCount = scoreActivities.stream()
-                .mapToInt(activity -> totalByActivityId.getOrDefault(activity.getActivityTypeId(), 0L).intValue())
-                .sum();
-
         Map<Long, Map<Long, Long>> memberActivityCounts = new HashMap<>();
         attendanceRepository.findMemberActivityCountsByPeriod(startDate, endDate).forEach(row ->
                 memberActivityCounts
@@ -80,6 +76,10 @@ public class ParticipationService {
         List<ParticipationResponseDto.ParticipationMemberDto> rawRows = members.stream()
                 .map(member -> {
                     Map<Long, Long> counts = memberActivityCounts.getOrDefault(member.getMemberId(), Map.of());
+                    int memberTotalActivityCount = scoreActivities.stream()
+                            .filter(activity -> activity.appliesToClan(member.getGuildName()))
+                            .mapToInt(activity -> totalByActivityId.getOrDefault(activity.getActivityTypeId(), 0L).intValue())
+                            .sum();
                     return toMemberDto(
                             member,
                             scoreActivities,
@@ -88,8 +88,8 @@ public class ParticipationService {
                             penaltyTotalByActivityId,
                             counts,
                             memberPenaltyActivityCounts.getOrDefault(member.getMemberId(), Map.of()),
-                            totalActivityCount,
-                            calculateMinorityBonusScore(minorityActivities, counts)
+                            memberTotalActivityCount,
+                            calculateMinorityBonusScore(member, minorityActivities, counts)
                     );
                 })
                 .toList();
@@ -102,6 +102,10 @@ public class ParticipationService {
                 .mapToLong(row -> row.getAttendanceCount() == null ? 0 : row.getAttendanceCount())
                 .max()
                 .orElse(0L);
+        int totalActivityCount = rawRows.stream()
+                .mapToInt(row -> row.getTotalActivityCount() == null ? 0 : row.getTotalActivityCount())
+                .max()
+                .orElse(0);
 
         var rows = rawRows.stream()
                 .map(row -> withContributionRate(row, topFinalScore, topAttendanceCount))
@@ -153,6 +157,10 @@ public class ParticipationService {
 
         for (ActivityType activity : displayActivities) {
             Long activityTypeId = activity.getActivityTypeId();
+            if (!activity.appliesToClan(member.getGuildName())) {
+                orderedCounts.put(activityTypeId, 0L);
+                continue;
+            }
             long total = totalByActivityId.getOrDefault(activityTypeId, 0L);
             long attended = capCount(counts.getOrDefault(activityTypeId, 0L), total);
             int participationScore = participationScore(activity);
@@ -258,10 +266,11 @@ public class ParticipationService {
         return activity != null && MINORITY_BATTLE_NAME.equals(activity.getTypeName());
     }
 
-    private int calculateMinorityBonusScore(List<ActivityType> minorityActivities, Map<Long, Long> counts) {
+    private int calculateMinorityBonusScore(Member member, List<ActivityType> minorityActivities, Map<Long, Long> counts) {
         if (minorityActivities.isEmpty() || counts.isEmpty()) return 0;
         long bonusScore = 0L;
         for (ActivityType activity : minorityActivities) {
+            if (!activity.appliesToClan(member.getGuildName())) continue;
             long attended = counts.getOrDefault(activity.getActivityTypeId(), 0L);
             if (attended > 0) {
                 bonusScore += attended * (long) participationScore(activity);

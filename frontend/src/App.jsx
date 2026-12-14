@@ -5739,7 +5739,9 @@ function DistributionAdminPage({ member }) {
   const [loading, setLoading] = useState(false);
   const [periods, setPeriods] = useState([]);
 
-  const buildPayload = (source = settings) => ({
+  const excludedMemberIds = (source = result) =>
+    (source?.results || []).filter((row) => Boolean(row.distributed)).map((row) => Number(row.memberId));
+  const buildPayload = (source = settings, exclusions = excludedMemberIds()) => ({
     ...source,
     createdByMemberId: member.memberId,
     periodIds: Array.isArray(source.periodIds) ? source.periodIds.map(Number).filter(Boolean) : [],
@@ -5751,6 +5753,7 @@ function DistributionAdminPage({ member }) {
     clanDiamonds: Object.fromEntries(distributionClans.map((clan) => [clan, Number(source.clanDiamonds?.[clan] || 0)])),
     participationDiamonds: Object.fromEntries(distributionClans.map((clan) => [clan, Number(source.participationDiamonds?.[clan] || 0)])),
     powerDiamonds: Object.fromEntries(distributionClans.map((clan) => [clan, Number(source.powerDiamonds?.[clan] || 0)])),
+    excludedMemberIds: exclusions,
   });
 
   const loadHistory = async () => {
@@ -5758,7 +5761,7 @@ function DistributionAdminPage({ member }) {
     setHistory(Array.isArray(rows) ? rows : []);
   };
 
-  const calculate = async (nextSettings = settings) => {
+  const calculate = async (nextSettings = settings, exclusions = excludedMemberIds()) => {
     const selectedIds = Array.isArray(nextSettings.periodIds) ? nextSettings.periodIds : [];
     if (!selectedIds.length) {
       setResult(null);
@@ -5766,7 +5769,7 @@ function DistributionAdminPage({ member }) {
     }
     const data = await request('/distributions/calculate', {
       method: 'POST',
-      body: JSON.stringify(buildPayload(nextSettings)),
+      body: JSON.stringify(buildPayload(nextSettings, exclusions)),
     });
     setResult(data);
     return data;
@@ -5868,7 +5871,7 @@ function DistributionAdminPage({ member }) {
     try {
       const saved = await request('/distributions/snapshots', {
         method: 'POST',
-        body: JSON.stringify(buildPayload()),
+        body: JSON.stringify(buildPayload(settings, excludedMemberIds())),
       });
       setResult(saved);
       setHistoryId(String(saved.snapshotId));
@@ -5899,7 +5902,7 @@ function DistributionAdminPage({ member }) {
             ...settings,
             memo: settings.memo || '분배금 자동 적립',
           }),
-          excludedMemberIds: (result?.results || []).filter((row) => Boolean(row.distributed)).map((row) => Number(row.memberId)),
+          excludedMemberIds: excludedMemberIds(),
         }),
       });
       setMessage('분배금 적립이 완료되었습니다. 회원은 마이페이지에서 수령 처리할 수 있습니다.');
@@ -5933,41 +5936,19 @@ function DistributionAdminPage({ member }) {
 
   const toggleDistributed = async (row, checked) => {
     setMessage('');
-    const applyLocalExclusion = (source) => {
-      if (!source) return source;
-      const nextResults = (source.results || []).map((item) => {
-        if (Number(item.memberId) !== Number(row.memberId)) return item;
-        const restoredAmount = Math.max(0, Number(item.participationAmount || 0) + Number(item.powerAmount || 0) - Number(item.nonParticipationPenaltyDiamonds || 0));
-        return { ...item, distributed: checked, finalAmount: checked ? 0 : restoredAmount };
-      });
-      const allocatedDiamonds = nextResults.reduce((sum, item) => sum + Number(item.finalAmount || 0), 0);
-      const clanSummaries = (source.clanSummaries || []).map((summary) => {
-        const clanAllocated = nextResults.filter((item) => item.clanName === summary.clanName).reduce((sum, item) => sum + Number(item.finalAmount || 0), 0);
-        return {
-          ...summary,
-          allocatedDiamonds: clanAllocated,
-          remainingDiamonds: Math.max(0, Number(summary.totalDiamonds || 0) - clanAllocated),
-        };
-      });
-      return {
-        ...source,
-        results: nextResults,
-        clanSummaries,
-        allocatedDiamonds,
-        remainingDiamonds: Math.max(0, Number(source.totalDiamonds || 0) - allocatedDiamonds),
-      };
-    };
-    setResult((current) => applyLocalExclusion(current));
-    if (!result?.snapshotId) {
-      setMessage(`${row.characterName}님을 분배 대상에서 ${checked ? '제외했습니다.' : '다시 포함했습니다.'}`);
-      return;
-    }
     try {
-      const updated = await request(`/distributions/snapshots/${result.snapshotId}/members/${row.memberId}/distributed?adminMemberId=${member.memberId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ distributed: checked }),
-      });
-      setResult(applyLocalExclusion(updated));
+      const nextExcluded = new Set(excludedMemberIds());
+      if (checked) nextExcluded.add(Number(row.memberId));
+      else nextExcluded.delete(Number(row.memberId));
+      if (!result?.snapshotId) {
+        await calculate(settings, Array.from(nextExcluded));
+      } else {
+        const updated = await request(`/distributions/snapshots/${result.snapshotId}/members/${row.memberId}/distributed?adminMemberId=${member.memberId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ distributed: checked }),
+        });
+        setResult(updated);
+      }
       setMessage(`${row.characterName}님을 분배 대상에서 ${checked ? '제외했습니다.' : '다시 포함했습니다.'}`);
     } catch (err) {
       setMessage(err.message);
@@ -9424,6 +9405,8 @@ function MemberAdminPage({ member, setPage, onMemberUpdate }) {
 }
 
 function ActivitySettingsPage({ member, setPage }) {
+  const [rosterSettings] = useRosterSettings();
+  const clanOptions = rosterSettings.clans.map((item) => item.name).filter(Boolean);
   const emptyRow = () => ({
     activityTypeId: null,
     activityName: '',
@@ -9431,6 +9414,7 @@ function ActivitySettingsPage({ member, setPage }) {
     penaltyEnabled: true,
     absencePenaltyScore: 0,
     cutTime: '22:00',
+    applicableClans: [],
     displayOrder: 1,
     active: true,
   });
@@ -9443,6 +9427,7 @@ function ActivitySettingsPage({ member, setPage }) {
         penaltyEnabled: !!row.penaltyEnabled,
         absencePenaltyScore: Number(row.absencePenaltyScore ?? 0),
         cutTime: String(row.cutTime || inferActivityCutTime(row.activityName || row.typeName)).slice(0, 5),
+        applicableClans: Array.isArray(row.applicableClans) ? row.applicableClans.filter(Boolean) : [],
         displayOrder: Number(row.displayOrder ?? index + 1),
         active: row.active !== false,
       }))
@@ -9523,6 +9508,7 @@ function ActivitySettingsPage({ member, setPage }) {
               participationScore: Number(row.participationScore || 0),
               absencePenaltyScore: Number(row.absencePenaltyScore || 0),
               cutTime: row.cutTime || inferActivityCutTime(row.activityName),
+              applicableClans: Array.isArray(row.applicableClans) ? row.applicableClans : [],
               active: true,
             })),
         }),
@@ -9607,6 +9593,7 @@ function ActivitySettingsPage({ member, setPage }) {
               <span>순서</span>
               <span>보스/콘텐츠명</span>
               <span>출석 시간</span>
+              <span>적용 클랜</span>
               <span>참여점수</span>
               <span>페널티 적용 여부</span>
               <span>미참여 페널티 점수</span>
@@ -9625,6 +9612,27 @@ function ActivitySettingsPage({ member, setPage }) {
                 </div>
                 <input value={row.activityName} onChange={(e) => updateRow(index, { activityName: e.target.value })} placeholder="보스/콘텐츠명" disabled={!row.active} />
                 <input type="time" value={row.cutTime} onChange={(e) => updateRow(index, { cutTime: e.target.value })} disabled={!row.active} />
+                <div className="activity-clan-scope">
+                  <label>
+                    <input type="checkbox" checked={!row.applicableClans.length} onChange={() => updateRow(index, { applicableClans: [] })} disabled={!row.active} />
+                    전체
+                  </label>
+                  {clanOptions.map((clan) => (
+                    <label key={clan}>
+                      <input
+                        type="checkbox"
+                        checked={row.applicableClans.includes(clan)}
+                        onChange={(e) => updateRow(index, {
+                          applicableClans: e.target.checked
+                            ? [...row.applicableClans, clan]
+                            : row.applicableClans.filter((name) => name !== clan),
+                        })}
+                        disabled={!row.active}
+                      />
+                      {clan}
+                    </label>
+                  ))}
+                </div>
                 <input type="number" min="0" value={row.participationScore} onChange={(e) => updateRow(index, { participationScore: e.target.value })} disabled={!row.active} />
                 <label className="switch-label">
                   <input type="checkbox" checked={!!row.penaltyEnabled} onChange={(e) => updateRow(index, { penaltyEnabled: e.target.checked })} disabled={!row.active} />
