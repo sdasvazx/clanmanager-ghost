@@ -5,6 +5,8 @@ import lombok.*;
 
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Arrays;
+import java.util.List;
 
 @Entity
 @Table(name = "activity_types")
@@ -44,6 +46,9 @@ public class ActivityType {
     @Column
     private LocalTime cutTime;
 
+    @Column(length = 1000)
+    private String applicableClans;
+
     @Column(nullable = false)
     private Boolean active;
 
@@ -74,5 +79,25 @@ public class ActivityType {
         this.displayOrder = this.displayOrder == null ? 999 : this.displayOrder;
         this.active = this.active == null ? true : this.active;
         this.updatedAt = LocalDateTime.now();
+    }
+
+    public List<String> applicableClanList() {
+        if (applicableClans == null || applicableClans.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(applicableClans.split("\\R"))
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    public boolean appliesToClan(String clanName) {
+        List<String> clans = applicableClanList();
+        if (clans.isEmpty()) {
+            return true;
+        }
+        String target = clanName == null ? "" : clanName.trim();
+        return clans.stream().anyMatch(clan -> clan.equalsIgnoreCase(target));
     }
 }

@@ -44,6 +44,8 @@ public class ActivitySettingDto {
 
         private LocalTime cutTime;
 
+        private List<String> applicableClans;
+
         private Boolean active;
     }
 
@@ -57,6 +59,7 @@ public class ActivitySettingDto {
         private Integer absencePenaltyScore;
         private Integer displayOrder;
         private LocalTime cutTime;
+        private List<String> applicableClans;
         private Boolean active;
         private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
@@ -73,6 +76,7 @@ public class ActivitySettingDto {
                     .absencePenaltyScore(activityType.getAbsencePenaltyScore() == null ? 0 : activityType.getAbsencePenaltyScore())
                     .displayOrder(activityType.getDisplayOrder() == null ? 999 : activityType.getDisplayOrder())
                     .cutTime(activityType.getCutTime())
+                    .applicableClans(activityType.applicableClanList())
                     .active(Boolean.TRUE.equals(activityType.getActive()))
                     .createdAt(activityType.getCreatedAt())
                     .updatedAt(activityType.getUpdatedAt())

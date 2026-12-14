@@ -418,10 +418,10 @@
 .activity-setting-head,
 .activity-setting-row {
   display: grid;
-  grid-template-columns: 130px minmax(220px, 1fr) 130px 140px 170px 170px 80px;
+  grid-template-columns: 130px minmax(220px, 1fr) 130px minmax(230px, 1fr) 140px 170px 170px 80px;
   gap: 10px;
   align-items: center;
-  min-width: 1060px;
+  min-width: 1320px;
   padding: 10px 14px;
 }
 
@@ -448,6 +448,28 @@
   border: 1px solid #cbd8e8;
   border-radius: 10px;
   background: #fff;
+}
+
+.activity-clan-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  align-items: center;
+}
+
+.activity-clan-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: .82rem;
+  font-weight: 800;
+}
+
+.activity-clan-scope input {
+  width: auto;
+  margin: 0;
+  padding: 0;
 }
 
 .order-cell {
