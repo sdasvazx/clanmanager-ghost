@@ -2008,6 +2008,11 @@ function ProfileCard({ member, info, incompleteCollections = [], participationSu
   const [rosterSettings] = useRosterSettings();
   const currentRow = useMemo(() => (participationSummary?.rows || []).find((row) => Number(row.memberId) === Number(info.memberId)), [participationSummary, info.memberId]);
   const activityColumns = participationSummary?.activityColumns || [];
+  const memberClanName = currentRow?.guildName || info.guildName || member?.guildName || '';
+  const applicableActivityColumns = activityColumns.filter((activity) => {
+    const clans = Array.isArray(activity.applicableClans) ? activity.applicableClans : [];
+    return !clans.length || clans.some((clan) => String(clan).trim().toLowerCase() === String(memberClanName).trim().toLowerCase());
+  });
   const attendanceCount = Number(currentRow?.attendanceCount ?? currentRow?.count ?? info.myAttendanceCount ?? 0);
   const totalActivityCount = Number(currentRow?.totalActivityCount ?? participationSummary?.totalActivityCount ?? info.totalActivityCount ?? 0);
   const participationRate = Number(currentRow?.participationRate ?? currentRow?.rate ?? info.participationRate ?? 0);
@@ -2019,12 +2024,12 @@ function ProfileCard({ member, info, incompleteCollections = [], participationSu
   const historyInPeriod = useMemo(() => bossHistory.filter((record) => record.bossDate >= period.start && record.bossDate < period.end), [bossHistory, period.start, period.end]);
   const historyRecordIds = useMemo(() => new Set(historyInPeriod.map((record) => record.recordId).filter(Boolean)), [historyInPeriod]);
   const normalizeActivityName = (value) => normalize(String(value || '').replace(/\(.+?\)/g, ''));
-  const bossStats = activityColumns.map((activity) => ({
+  const bossStats = applicableActivityColumns.map((activity) => ({
     activity,
     attended: Number(activityCounts?.[activity.activityTypeId] || 0),
     total: Number(activity.totalCount || 0),
   }));
-  const penaltyDetails = activityColumns
+  const penaltyDetails = applicableActivityColumns
     .flatMap((activity) => {
       if (!activity.penaltyEnabled) return [];
       const relatedRecords = recordsInPeriod.filter((record) => normalizeActivityName(record.activityTypeName || record.bossName) === normalizeActivityName(activity.activityName));
@@ -2050,7 +2055,7 @@ function ProfileCard({ member, info, incompleteCollections = [], participationSu
   const finalScore = Math.max(0, baseScore - penaltyScore + minorityBonusScore);
   const topFinalScore = Number(participationSummary?.topFinalScore ?? finalScore);
   const dateRows = [...new Set(recordsInPeriod.map((record) => record.bossDate))].sort().map((date) => {
-    const cells = activityColumns.map((activity) => {
+    const cells = applicableActivityColumns.map((activity) => {
       const dayRecords = recordsInPeriod.filter((record) => record.bossDate === date && normalizeActivityName(record.activityTypeName || record.bossName) === normalizeActivityName(activity.activityName));
       if (!dayRecords.length) return '-';
       return dayRecords.some((record) => historyRecordIds.has(record.recordId)) ? '100%' : '미참';
@@ -2192,7 +2197,7 @@ function ProfileCard({ member, info, incompleteCollections = [], participationSu
             <thead>
               <tr>
                 <th>날짜 / 콘텐츠</th>
-                {activityColumns.map((activity) => (
+                {applicableActivityColumns.map((activity) => (
                   <th key={activity.activityTypeId}>{activity.activityName}</th>
                 ))}
               </tr>
@@ -2390,8 +2395,16 @@ function Participation({ member, setPage }) {
   }, [detailMember?.memberId, detailPeriod.start, detailPeriod.end]);
   const detailRecordsInPeriod = useMemo(() => bossRecords.filter((record) => record.bossDate >= detailPeriod.start && record.bossDate < detailPeriod.end), [bossRecords, detailPeriod.start, detailPeriod.end]);
   const detailHistoryInPeriod = useMemo(() => detailHistory.filter((record) => record.bossDate >= detailPeriod.start && record.bossDate < detailPeriod.end), [detailHistory, detailPeriod.start, detailPeriod.end]);
-  const detailActivityColumns = detailSummary?.activityColumns || activityColumns;
+  const allDetailActivityColumns = detailSummary?.activityColumns || activityColumns;
   const detailSummaryRow = useMemo(() => (detailSummary?.rows || []).find((row) => Number(row.memberId) === Number(detailMember?.memberId)) || null, [detailSummary, detailMember?.memberId]);
+  const detailClanName = detailSummaryRow?.guildName || detailMember?.guildName || '';
+  const detailActivityColumns = useMemo(
+    () => allDetailActivityColumns.filter((activity) => {
+      const clans = Array.isArray(activity.applicableClans) ? activity.applicableClans : [];
+      return !clans.length || clans.some((clan) => String(clan).trim().toLowerCase() === String(detailClanName).trim().toLowerCase());
+    }),
+    [allDetailActivityColumns, detailClanName]
+  );
   const detailActivityCounts = detailSummaryRow?.activityCounts || {};
   const detailBossStats = useMemo(() => {
     const configuredRows = detailActivityColumns.map((activity) => ({

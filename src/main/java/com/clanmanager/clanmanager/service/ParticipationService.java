@@ -240,6 +240,7 @@ public class ParticipationService {
                         .participationScore(participationScore(activity))
                         .penaltyEnabled(Boolean.TRUE.equals(activity.getPenaltyEnabled()))
                         .absencePenaltyScore(absencePenaltyScore(activity))
+                        .applicableClans(activity.applicableClanList())
                         .totalCount(totals.getOrDefault(activity.getActivityTypeId(), 0L).intValue())
                         .build())
                 .toList();
