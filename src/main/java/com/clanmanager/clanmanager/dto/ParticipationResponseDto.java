@@ -29,6 +29,7 @@ public class ParticipationResponseDto {
         private Integer participationScore;
         private Boolean penaltyEnabled;
         private Integer absencePenaltyScore;
+        private List<String> applicableClans;
         private Integer totalCount;
     }
 

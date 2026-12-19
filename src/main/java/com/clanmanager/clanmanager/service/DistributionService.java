@@ -1031,6 +1031,7 @@ public class DistributionService {
         private final Integer participationScore;
         private final Boolean penaltyEnabled;
         private final Integer absencePenaltyScore;
+        private final List<String> applicableClans;
         private int totalCount = 0;
 
         private ActivityColumnAggregate(ParticipationResponseDto.ActivityColumnDto column) {
@@ -1040,6 +1041,7 @@ public class DistributionService {
             this.participationScore = column.getParticipationScore();
             this.penaltyEnabled = column.getPenaltyEnabled();
             this.absencePenaltyScore = column.getAbsencePenaltyScore();
+            this.applicableClans = column.getApplicableClans();
         }
 
         private void add(Integer count) {
@@ -1062,6 +1064,7 @@ public class DistributionService {
                     .participationScore(participationScore)
                     .penaltyEnabled(penaltyEnabled)
                     .absencePenaltyScore(absencePenaltyScore)
+                    .applicableClans(applicableClans)
                     .totalCount(totalCount)
                     .build();
         }
